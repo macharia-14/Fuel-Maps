@@ -50,8 +50,8 @@ if (window.etimsTrackerInitialized) {
     // Handle page visibility change (refresh data when page becomes visible)
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-            // Refresh data when user returns to tab
-            MapManager.refreshMarkers();
+            // Only rebuild markers if data actually changed while away
+            MapManager.refreshMarkers({ onlyIfDataChanged: true });
             UI.updateStats();
         }
     });

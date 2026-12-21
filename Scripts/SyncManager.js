@@ -89,9 +89,39 @@ const SyncManager = {
         return changed;
     },
 
+    // Merge a whole Firestore snapshot's worth of changes at once. The
+    // initial snapshot delivers every document as an "added" change; doing
+    // them one by one meant one localStorage write and one full map rebuild
+    // per document. Returns how many changes altered local data.
+    handleRemoteChanges(type, changes) {
+        let merged = 0;
+        DataManager.runBatch(() => {
+            changes.forEach(c => {
+                if (DataManager.mergeRemote(type, c.id, c.data, c.changeType)) merged++;
+            });
+        });
+        if (merged > 0) this.refreshUI();
+        return merged;
+    },
+
+    // Coalesced: any number of calls inside the window produce one refresh.
+    _refreshTimer: null,
     refreshUI() {
-        if (window.MapManager && MapManager.map) {
-            MapManager.refreshMarkers();
+        if (this._refreshTimer) return;
+        this._refreshTimer = setTimeout(() => {
+            this._refreshTimer = null;
+            this._doRefreshUI();
+        }, 200);
+    },
+
+    _doRefreshUI() {
+        // NB: `window.MapManager` is undefined here — top-level `const` in a
+        // classic script never becomes a window property — so the old check
+        // silently skipped the map on every remote sync.
+        if (typeof MapManager !== 'undefined' && MapManager.map) {
+            // Nothing to see while the tab is hidden; the visibilitychange
+            // handler re-renders if data changed in the meantime.
+            if (!document.hidden) MapManager.refreshMarkers({ onlyIfDataChanged: true, deferWhilePopupOpen: true });
         }
         if (typeof FilterManager !== 'undefined') {
             FilterManager.populateDropdowns();

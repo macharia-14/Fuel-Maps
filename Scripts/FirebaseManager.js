@@ -71,11 +71,12 @@ const FirebaseManager = {
 
             if (typeof SyncManager === 'undefined') return;
 
-            let mergedCount = 0;
-            snapshot.docChanges().forEach((change) => {
-                const changed = SyncManager.handleRemoteChange(type, change.doc.id, change.doc.data(), change.type);
-                if (changed) mergedCount++;
-            });
+            const changes = snapshot.docChanges().map((change) => ({
+                id: change.doc.id,
+                data: change.doc.data(),
+                changeType: change.type
+            }));
+            const mergedCount = SyncManager.handleRemoteChanges(type, changes);
             if (mergedCount > 0) {
                 console.log(`Merged ${mergedCount} remote change(s) into ${type}.`);
             }

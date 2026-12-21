@@ -29,23 +29,75 @@ const DataManager = {
     // localStorage.getItem / setItem for these keys.
     // ---------------------------------------------------------------
 
+    // In-memory mirror of what's in localStorage. Reads used to JSON.parse
+    // the whole store on every call, and the map asks for ETIMS + device
+    // info once per station per refresh (hundreds of full parses). Now each
+    // key is parsed once and served from memory until something writes it
+    // (or another tab does, via the 'storage' event at the bottom of this
+    // file). Contract: treat what _readStore returns as read-only unless
+    // you immediately write it back through _writeStore.
+    _cache: Object.create(null),
+
+    // Bumped on every write to a station/etims/device store (not the sync
+    // queue). Lets the map skip rebuilding markers when nothing changed.
+    _version: 0,
+
+    _batchDepth: 0,
+    _dirtyKeys: new Set(),
+
     _readJSON(key, fallback) {
+        if (key in this._cache) return this._cache[key];
         try {
             const raw = localStorage.getItem(key);
-            return raw ? JSON.parse(raw) : fallback;
+            if (!raw) return fallback;
+            const parsed = JSON.parse(raw);
+            this._cache[key] = parsed;
+            return parsed;
         } catch (error) {
             console.error(`DataManager: failed to read "${key}" from localStorage`, error);
             return fallback;
         }
     },
 
-    _writeJSON(key, value) {
+    _persist(key, value) {
         try {
             localStorage.setItem(key, JSON.stringify(value));
             return true;
         } catch (error) {
             console.error(`DataManager: failed to write "${key}" to localStorage`, error);
+            // Drop the in-memory copy so it can't drift from what's
+            // actually stored.
+            delete this._cache[key];
             return false;
+        }
+    },
+
+    _writeJSON(key, value) {
+        this._cache[key] = value;
+        if (key !== CONFIG.storage.pendingQueue) this._version++;
+        if (this._batchDepth > 0) {
+            this._dirtyKeys.add(key);
+            return true;
+        }
+        return this._persist(key, value);
+    },
+
+    // Run many writes and hit localStorage once per key at the end instead
+    // of once per write. Reads inside fn see the in-memory state, so merging
+    // a snapshot of N remote docs costs N cheap updates + 1 serialization,
+    // not N full-store serializations.
+    runBatch(fn) {
+        this._batchDepth++;
+        try {
+            return fn();
+        } finally {
+            if (--this._batchDepth === 0) {
+                const keys = [...this._dirtyKeys];
+                this._dirtyKeys.clear();
+                keys.forEach(k => {
+                    if (k in this._cache) this._persist(k, this._cache[k]);
+                });
+            }
         }
     },
 
@@ -614,3 +666,10 @@ const DataManager = {
         return counties.sort();
     }
 };
+
+// Another tab wrote to localStorage: our in-memory copy is stale.
+window.addEventListener('storage', (e) => {
+    if (e.key === null) DataManager._cache = Object.create(null);
+    else delete DataManager._cache[e.key];
+    DataManager._version++;
+});

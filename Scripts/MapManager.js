@@ -15,6 +15,11 @@ const MapManager = {
     },
 
     map: null,
+    clusterGroup: null,
+    _renderedVersion: null,
+    _popupOpen: false,
+    _refreshAfterPopup: false,
+    _iconCache: {},
     markers: [],
     routingControl: null,
     userLocation: null,
@@ -43,6 +48,53 @@ const MapManager = {
             position: 'bottomleft'
         }).addTo(this.map);
 
+        // Cluster markers so only what's on screen at the current zoom costs
+        // DOM nodes (and pulse animations). Neutral cluster color on
+        // purpose: green/yellow already mean live/pending.
+        // (No chunkedLoading: with a few hundred markers it isn't needed, and
+        // a refresh landing mid-chunk could re-add stale markers.)
+        const clusterOptions = {
+            showCoverageOnHover: false,
+            maxClusterRadius: 55,
+            disableClusteringAtZoom: 14,
+            animate: !L.Browser.mobile,
+            iconCreateFunction: (cluster) => {
+                const n = cluster.getChildCount();
+                const size = n < 10 ? 38 : (n < 100 ? 44 : 52);
+                return L.divIcon({
+                    html: `<span>${n}</span>`,
+                    className: 'fm-cluster',
+                    iconSize: [size, size]
+                });
+            }
+        };
+        if (typeof L.markerClusterGroup === 'function') {
+            this.clusterGroup = L.markerClusterGroup(clusterOptions).addTo(this.map);
+        } else {
+            // Cluster script didn't load (blocked/offline CDN): fall back to
+            // plain markers so the map still works instead of dying in init().
+            console.warn('leaflet.markercluster not loaded; showing unclustered markers.');
+            this.clusterGroup = L.featureGroup().addTo(this.map);
+            this.clusterGroup.addLayers = function (layers) { layers.forEach(l => this.addLayer(l)); return this; };
+            this.clusterGroup.zoomToShowLayer = function (layer, cb) { if (cb) cb(); };
+        }
+
+        // Pause the pulse animations while the user is panning/zooming so
+        // touch gestures get the whole frame budget.
+        const mapEl = this.map.getContainer();
+        ['movestart', 'zoomstart'].forEach(ev => this.map.on(ev, () => mapEl.classList.add('is-moving')));
+        ['moveend', 'zoomend'].forEach(ev => this.map.on(ev, () => mapEl.classList.remove('is-moving')));
+
+        this.map.on('popupopen', () => { this._popupOpen = true; });
+        this.map.on('popupclose', () => {
+            this._popupOpen = false;
+            if (this._refreshAfterPopup) {
+                this._refreshAfterPopup = false;
+                // Let Leaflet finish closing before tearing markers down
+                setTimeout(() => this.refreshMarkers({ onlyIfDataChanged: true }), 0);
+            }
+        });
+
         // Add map click handler
         this.map.on('click', (e) => this.handleMapClick(e));
         
@@ -54,11 +106,17 @@ const MapManager = {
     loadStations() {
         const allStations = DataManager.getAllStations();
         const customCount = DataManager.getCustomStations().length;
-        
+        const firstCustom = allStations.length - customCount;
+
+        const layers = [];
         allStations.forEach((station, index) => {
-            const isCustom = index >= (allStations.length - customCount);
-            this.addStationMarker(station, isCustom);
+            const marker = this.addStationMarker(station, index >= firstCustom);
+            if (marker) layers.push(marker);
         });
+
+        // One bulk add instead of hundreds of individual map additions
+        this.clusterGroup.addLayers(layers);
+        this._renderedVersion = DataManager._version;
     },
 
     // Add a station marker to the map
@@ -82,20 +140,25 @@ const MapManager = {
         const isPending = etimsStatus.status === 'pending';
         const logoUrl = CONFIG.brandLogos[resolvedBrand];
 
-        // Status ring color
-        const ringColor = isLive ? '#10B981' : (isPending ? '#F59E0B' : 'transparent');
-        const borderColor = isLive ? '#10B981' : (isPending ? '#F59E0B' : 'white');
+        // Icons depend only on brand + status, so build each combination
+        // once and share it across every station that uses it.
+        const iconKey = `${station.brand}|${etimsStatus.status}`;
+        let icon = this._iconCache[iconKey];
+        if (!icon) {
+            // Status ring color
+            const ringColor = isLive ? '#10B981' : (isPending ? '#F59E0B' : 'transparent');
+            const borderColor = isLive ? '#10B981' : (isPending ? '#F59E0B' : 'white');
 
-        // Inner content: logo image or bold initial. If the logo URL 404s
-        // at runtime (missing file), onerror swaps it for the initial
-        // fallback instead of leaving a broken-image icon on the map.
-        const initial = station.brand.charAt(0);
-        const innerContent = logoUrl
-            ? `<img src="${logoUrl}" alt="${station.brand}" style="width:26px;height:26px;object-fit:contain;border-radius:4px;" onerror="MapManager.handleLogoError(this, '${initial}', '${color}', '13px')">`
-            : `<span style="font-size:13px;font-weight:800;color:white;text-shadow:0 1px 2px rgba(0,0,0,0.4);">${initial}</span>`;
+            // Inner content: logo image or bold initial. If the logo URL 404s
+            // at runtime (missing file), onerror swaps it for the initial
+            // fallback instead of leaving a broken-image icon on the map.
+            const initial = station.brand.charAt(0);
+            const innerContent = logoUrl
+                ? `<img src="${logoUrl}" alt="${station.brand}" width="26" height="26" decoding="async" style="width:26px;height:26px;object-fit:contain;border-radius:4px;" onerror="MapManager.handleLogoError(this, '${initial}', '${color}', '13px')">`
+                : `<span style="font-size:13px;font-weight:800;color:white;text-shadow:0 1px 2px rgba(0,0,0,0.4);">${initial}</span>`;
 
-        // Pin shape: rounded square with a downward pointer, brand color background
-        const iconHtml = `
+            // Pin shape: rounded square with a downward pointer, brand color background
+            const iconHtml = `
             <div style="position:relative;width:36px;height:46px;">
                 ${(isLive || isPending) ? `<div class="pulse-ring" style="border-color:${ringColor};width:36px;height:36px;top:0;left:0;position:absolute;border-radius:50%;"></div>` : ''}
                 <!-- Pin body -->
@@ -124,25 +187,31 @@ const MapManager = {
             </div>
         `;
 
-        // Create marker
-        const marker = L.marker([station.lat, station.lng], {
-            icon: L.divIcon({
+            icon = this._iconCache[iconKey] = L.divIcon({
                 html: iconHtml,
                 className: '',
                 iconSize: [36, 46],
                 iconAnchor: [18, 46]   // anchor at the tip of the pin
-            })
-        });
+            });
+        }
 
-        // Create popup content
-        const popupContent = this.createPopupContent(station, etimsStatus, color, isCustom, deviceInfo);
-        
-        marker.bindPopup(popupContent, {
+        const marker = L.marker([station.lat, station.lng], { icon });
+
+        // Popup HTML is built when a popup is actually opened (fresh data,
+        // and no cost for the ~all markers nobody taps).
+        marker.bindPopup(() => this.createPopupContent(
+            station,
+            DataManager.getEtimsStatus(station.lat, station.lng),
+            color,
+            isCustom,
+            DeviceManager.getDeviceInfo(station.lat, station.lng)
+        ), {
             maxWidth: 300,
             className: 'custom-popup'
-        }).addTo(this.map);
-        
+        });
+
         this.markers.push({ marker, station, isCustom, etimsStatus: etimsStatus.status });
+        return marker;
     },
 
     // Create popup content HTML
@@ -285,12 +354,20 @@ const MapManager = {
     },
 
     // Refresh all markers (e.g., after filter change)
-    refreshMarkers() {
-        // Remove all markers
-        this.markers.forEach(m => this.map.removeLayer(m.marker));
+    // Pass { onlyIfDataChanged: true } to skip the rebuild when no station,
+    // ETIMS or device data has been written since the last render.
+    // With { deferWhilePopupOpen: true } a background refresh (remote sync)
+    // waits until the open popup is closed, so it never yanks a popup away.
+    refreshMarkers({ onlyIfDataChanged = false, deferWhilePopupOpen = false } = {}) {
+        if (onlyIfDataChanged && this._renderedVersion === DataManager._version) return;
+        if (deferWhilePopupOpen && this._popupOpen) {
+            this._refreshAfterPopup = true;
+            return;
+        }
+
+        this.clusterGroup.clearLayers();
         this.markers = [];
-        
-        // Reload stations
+
         this.loadStations();
     },
 
@@ -533,8 +610,31 @@ const MapManager = {
         }
     },
 
-    // Create route on map
+    // leaflet-routing-machine is only needed when someone taps Directions,
+    // so it's fetched then instead of on every page load.
+    _routingPromise: null,
+    loadRouting() {
+        if (window.L && L.Routing) return Promise.resolve();
+        if (!this._routingPromise) {
+            this._routingPromise = new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = 'https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js';
+                s.onload = resolve;
+                s.onerror = () => { this._routingPromise = null; reject(new Error('routing script failed to load')); };
+                document.head.appendChild(s);
+            });
+        }
+        return this._routingPromise;
+    },
+
     createRoute(destLat, destLng) {
+        this.loadRouting()
+            .then(() => this._drawRoute(destLat, destLng))
+            .catch(() => UI.showToast('Could not load directions. Check your connection.'));
+    },
+
+    // Create route on map
+    _drawRoute(destLat, destLng) {
         // Remove existing route
         if (this.routingControl) {
             this.map.removeControl(this.routingControl);

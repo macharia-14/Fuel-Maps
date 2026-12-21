@@ -652,14 +652,13 @@ body {
     position: fixed;
     inset: 0;
     background: rgba(0,0,0,0.65);
-    backdrop-filter: blur(4px);
     z-index: 850;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.25s;
 }
 
-.overlay.active { opacity: 1; pointer-events: all; }
+.overlay.active { opacity: 1; pointer-events: all; backdrop-filter: blur(4px); }
 
 /* Sidebar */
 .sidebar {
@@ -1393,3 +1392,28 @@ textarea.form-input:focus {
     }
     .bottom-sheet { padding-bottom: env(safe-area-inset-bottom); }
 }
+
+
+/* Marker clusters (leaflet.markercluster). Neutral slate so clusters never
+   read as a live (green) or pending (yellow) status. */
+.fm-cluster {
+    background: #1E293B;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 0.85rem;
+}
+.leaflet-cluster-anim .leaflet-marker-icon {
+    transition: transform 0.3s ease-out, opacity 0.3s ease-in;
+}
+.leaflet-cluster-spider-leg {
+    transition: stroke-dashoffset 0.3s ease-out, stroke-opacity 0.3s ease-in;
+}
+
+/* Keep the pulses, but hold them still during pan/zoom gestures */
+#map.is-moving .pulse-ring { animation-play-state: paused; }

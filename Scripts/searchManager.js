@@ -283,7 +283,8 @@ const SearchManager = {
         setTimeout(() => {
             MapManager.markers.forEach(m => {
                 if (m.station.lat === station.lat && m.station.lng === station.lng) {
-                    m.marker.openPopup();
+                    // zoomToShowLayer handles a marker that's currently inside a cluster
+                    MapManager.clusterGroup.zoomToShowLayer(m.marker, () => m.marker.openPopup());
                 }
             });
         }, 1600);

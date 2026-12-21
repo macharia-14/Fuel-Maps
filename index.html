@@ -24,8 +24,7 @@
     <link rel="icon" type="image/png" sizes="64x64" href="images/fuel2.png">
 
     <!-- Leaflet CSS — render-blocking but unavoidable; map won't layout without it -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css">
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 
     <!-- Google Fonts — display=swap already in URL, avoids invisible text flash -->
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -472,8 +471,8 @@
 
     <!-- External Libraries: defer to unblock HTML parsing -->
     <!-- Leaflet must load before app scripts that call L.* — defer preserves order -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
-    <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js" defer></script>
+    <script src="vendor/leaflet/leaflet.js" defer></script>
+    <script src="vendor/leaflet/leaflet.markercluster.js" defer></script>
 
     <!-- Application Scripts — all deferred, execution order preserved -->
     <script src="Scripts/config.js" defer></script>
@@ -500,12 +499,6 @@
             function apply(theme) {
                 root.setAttribute('data-theme', theme);
                 localStorage.setItem(STORAGE_KEY, theme);
-                // Update map tile filter for any already-rendered tiles
-                document.querySelectorAll('.leaflet-tile-pane').forEach(pane => {
-                    pane.style.filter = theme === 'light'
-                        ? 'none'
-                        : 'invert(1) hue-rotate(185deg) saturate(0.7) brightness(0.85)';
-                });
             }
 
             function toggle() {
@@ -523,20 +516,6 @@
         })();
 
         ThemeManager.init();
-
-        // Re-apply tile filter as Leaflet dynamically adds tile panes after map init
-        document.addEventListener('DOMContentLoaded', () => {
-            const observer = new MutationObserver(() => {
-                const theme = document.documentElement.getAttribute('data-theme') || 'dark';
-                document.querySelectorAll('.leaflet-tile-pane').forEach(pane => {
-                    pane.style.filter = theme === 'light'
-                        ? 'none'
-                        : 'invert(1) hue-rotate(185deg) saturate(0.7) brightness(0.85)';
-                });
-            });
-            const mapEl = document.getElementById('map');
-            if (mapEl) observer.observe(mapEl, { childList: true, subtree: true });
-        });
     </script>
 </body>
 </html>
