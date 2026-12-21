@@ -34,8 +34,16 @@ const MapManager = {
             zoomControl: false,
             tap: true, // Enable mobile tap
             touchZoom: true,
-            dragging: true
-        }).setView(CONFIG.map.defaultCenter, CONFIG.map.defaultZoom);
+            dragging: true,
+            zoomSnap: 0.5
+        });
+
+        // Focus on Kenya: fit the whole country, keep panning near it, and
+        // allow only one zoom step out from the fitted view.
+        const kenya = L.latLngBounds(CONFIG.map.kenyaBounds);
+        this.map.fitBounds(kenya);
+        this.map.setMaxBounds(kenya.pad(0.4));
+        this.map.setMinZoom(Math.max(this.map.getZoom() - 1, 3));
         
         // Add tile layer
         L.tileLayer(CONFIG.map.tileLayer, {
@@ -55,8 +63,8 @@ const MapManager = {
         // a refresh landing mid-chunk could re-add stale markers.)
         const clusterOptions = {
             showCoverageOnHover: false,
-            maxClusterRadius: 55,
-            disableClusteringAtZoom: 14,
+            maxClusterRadius: 30,
+            disableClusteringAtZoom: 7,
             animate: !L.Browser.mobile,
             iconCreateFunction: (cluster) => {
                 const n = cluster.getChildCount();

@@ -8,6 +8,9 @@ const CONFIG = {
     map: {
         defaultCenter: [-0.0236, 37.9062], // Kenya center
         defaultZoom: 6,
+        // Kenya's extent. The map fits this on load (so every station is in
+        // view on any screen size) and can't be dragged far outside it.
+        kenyaBounds: [[-4.9, 33.8], [5.2, 42.0]],
         maxZoom: 18,
         tileLayer: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
         attribution: '© OpenStreetMap contributors'
